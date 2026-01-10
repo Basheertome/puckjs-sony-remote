@@ -45,6 +45,54 @@ var SHUTTER_FULL_RELEASE = 0x08;
 var gatt;
 var cmdChar;
 var busy = false;
+var powerOff = false;  // Track if power switch is "off"
+
+// Power switch on D28: LOW = off, HIGH = on
+// Pull-up ensures device works normally if no switch is connected
+var POWER_PIN = D28;
+pinMode(POWER_PIN, "input_pullup");
+
+function enterDeepSleep() {
+  powerOff = true;
+  console.log("Power switch OFF - entering deep sleep");
+  
+  // Turn off all LEDs
+  LED1.reset();
+  LED2.reset();
+  LED3.reset();
+  
+  // Disconnect BLE if connected
+  if (gatt) {
+    gatt.disconnect();
+    gatt = null;
+    cmdChar = null;
+  }
+  
+  // Stop any active scanning
+  try { NRF.setScan(); } catch(e) {}
+  
+  // Turn off Bluetooth radio completely
+  NRF.sleep();
+  
+  // Enable deep sleep for lowest power
+  setDeepSleep(true);
+}
+
+function wakeUp() {
+  powerOff = false;
+  console.log("Power switch ON - waking up");
+  
+  // Disable deep sleep for responsive operation
+  setDeepSleep(false);
+  
+  // Turn Bluetooth radio back on
+  NRF.wake();
+  
+  // Flash green to indicate ready
+  digitalPulse(LED2, 1, [100, 100, 100]);
+  
+  console.log("Press button to connect");
+}
 
 function triggerShutter() {
   if (busy || !cmdChar) return;
@@ -52,6 +100,10 @@ function triggerShutter() {
   
   // Send press - camera triggers on this
   cmdChar.writeValue([0x01, SHUTTER_FULL_PRESS])
+    .then(function() {
+      // Delay to allow autofocus to complete before releasing
+      return new Promise(function(resolve) { setTimeout(resolve, 500); });
+    })
     .then(function() {
       busy = false;
       // Release after
@@ -80,6 +132,7 @@ function matchesCamera(name) {
 }
 
 function connect() {
+  if (powerOff) return;  // Don't connect when power switch is off
   if (gatt) {
     console.log("Already connected");
     return;
@@ -142,6 +195,8 @@ function onDeviceFound(dev) {
       cmdChar = null;
       busy = false;
       LED2.reset();
+      // Re-enable advertising so Web IDE can find us
+      NRF.wake();
     });
     
     // Start bonding process
@@ -182,7 +237,10 @@ NRF.on('security', function(status) {
   }
 });
 
+// Main button handler - ignore if power is off
 setWatch(function() {
+  if (powerOff) return;  // Ignore when power switch is off
+  
   if (cmdChar && !busy) {
     triggerShutter();
     digitalPulse(LED2, 1, 100);
@@ -191,5 +249,22 @@ setWatch(function() {
   }
 }, BTN, { repeat: true, edge: "falling", debounce: 50 });
 
-console.log("Press button to connect");
-console.log("Make sure camera is in Bluetooth Pairing mode");
+// Power switch: watch for OFF (falling edge = going to GND)
+// Reboot clears all state; boot check will then enter deep sleep
+setWatch(function() {
+  E.reboot();
+}, POWER_PIN, { repeat: true, edge: "falling", debounce: 50 });
+
+// Power switch: watch for ON (rising edge = going to VCC)
+setWatch(function() {
+  wakeUp();
+}, POWER_PIN, { repeat: true, edge: "rising", debounce: 50 });
+
+// Check initial power switch state on boot
+if (!digitalRead(POWER_PIN)) {
+  // Switch is off at boot - go straight to deep sleep
+  enterDeepSleep();
+} else {
+  console.log("Press button to connect");
+  console.log("Make sure camera is in Bluetooth Pairing mode");
+}
