@@ -84,6 +84,8 @@ You can add a physical SPDT power switch for an ultra-low power "off" state:
 
 This is completely optional — the code works fine without the switch.
 
+If you do decide to use this, my own enclosure design is online at [Makerworld](https://makerworld.com/en/models/2259273-puck-js-sony-camera-remote).
+
 ## Compatibility
 
 Should work with any Sony camera that supports Bluetooth remote control, including:
